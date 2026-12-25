@@ -1,6 +1,6 @@
 const express=require('express'),http=require('http'),QR=require('qrcode'),{WebSocketServer}=require('ws');
 const KEY=process.env.HOST_KEY||'party';      // пароль ведущего
-const DURATION=+process.env.RACE_SECONDS||60; // максимальная длина гонки, сек
+const DURATION=+process.env.RACE_SECONDS||45; // максимальная длина гонки, сек
 const app=express();
 app.use(express.static('public'));
 app.get('/qr',async(req,res)=>{
@@ -15,8 +15,8 @@ const send=(ws,m)=>ws&&ws.readyState===1&&ws.send(JSON.stringify(m));
 function broadcast(){
   const sorted=list().sort((a,b)=>(a.place||999)-(b.place||999)||b.x-a.x);
   wss.clients.forEach(ws=>{
-    if(ws.host) send(ws,{phase,left:Math.ceil(left),players:sorted.map(p=>({id:p.id,name:p.name,x:p.x,v:p.level}))});
-    else{const p=players.get(ws.pid); if(p) send(ws,{phase,left:Math.ceil(left),x:p.x,rank:sorted.indexOf(p)+1,total:sorted.length,id:p.id});}
+    if(ws.host) send(ws,{phase,left:Math.ceil(left),players:sorted.map(p=>({id:p.id,name:p.name,x:p.x,v:p.level,pts:p.pts}))});
+    else{const p=players.get(ws.pid); if(p) send(ws,{phase,left:Math.ceil(left),x:p.x,rank:sorted.indexOf(p)+1,total:sorted.length,id:p.id,pts:p.pts});}
   });
 }
 function start(){
@@ -29,10 +29,12 @@ function start(){
     else if(phase==='race'){
       for(const p of players.values()){
         if(p.place||Date.now()-p.seen>500)continue;
-        p.x=Math.min(100,p.x+p.level*0.35); // на максимуме крика финиш примерно за 29 сек
-        if(p.x>=100)p.place=++place;
+        p.x=Math.min(100,p.x+Math.sqrt(p.level)*0.35); // на максимуме крика финиш примерно за 29 сек
+        if(p.x>=100){p.place=++place;if(place===3)left=Math.min(left,7);} // после тройки ещё 7 секунд
       }
-      if(left<=0||list().every(p=>p.place)){phase='finish';left=0;clearInterval(timer);}
+      if(left<=0||list().every(p=>p.place)){phase='finish';left=0;clearInterval(timer);
+        list().filter(p=>p.x>0).sort((a,b)=>(a.place||999)-(b.place||999)||b.x-a.x).slice(0,10).forEach((p,i)=>p.pts+=10-i); // очки за топ-10
+      }
     }
     broadcast();
   },100);
@@ -54,7 +56,7 @@ wss.on('connection',ws=>{
       let p=players.get(id);
       if(!p){
         if(players.size>=150)return send(ws,{error:'Все 150 мест заняты'});
-        p={id,x:0,level:0,place:0,seen:0};players.set(id,p);
+        p={id,pts:0,x:0,level:0,place:0,seen:0};players.set(id,p);
       }
       p.name=name;p.ws=ws;ws.pid=id;return broadcast();
     }
