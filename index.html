@@ -1,0 +1,47 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Котогонки</title>
+<style>
+body{margin:0;background:#2e2a72;color:#fff;font:20px system-ui,sans-serif;text-align:center;padding:24px}
+h1{font-size:44px;margin:12px}
+input,button{font:inherit;font-size:24px;padding:14px;border-radius:14px;border:0;width:100%;max-width:340px;box-sizing:border-box;margin:6px}
+button{background:#feca57;color:#222f3e;font-weight:700}
+canvas{width:100%;max-width:340px}
+meter{width:100%;max-width:340px;height:28px}
+</style>
+<h1>Котогонки</h1>
+<div id="join"><input id="name" maxlength="16" placeholder="Ваше имя"><button id="go">Играть</button></div>
+<div id="game" hidden><canvas width="340" height="220"></canvas><h2 id="msg"></h2><meter id="m" max="1"></meter><p id="info"></p></div>
+<script src="cat.js"></script>
+<script>
+const $=id=>document.getElementById(id),ctx=document.querySelector('canvas').getContext('2d');
+let id=sessionStorage.id||(sessionStorage.id=Math.random().toString(36).slice(2)),ws,an,buf,level=0,joined;
+function connect(){
+  ws=new WebSocket(location.origin.replace('http','ws'));
+  ws.onopen=()=>ws.send(JSON.stringify({t:'join',id,name:joined}));
+  ws.onclose=()=>setTimeout(connect,1000);
+  ws.onmessage=e=>{
+    const d=JSON.parse(e.data);
+    if(d.error){$('msg').textContent=d.error;return}
+    $('msg').textContent={lobby:'Вы в игре! Ждём старта',countdown:'Приготовьтесь: '+d.left,race:d.x>=100?'Финиш!':'КРИЧИТЕ!',finish:'Гонка окончена'}[d.phase];
+    $('info').textContent=d.phase==='lobby'?'Покричите для проверки микрофона':`Место ${d.rank} из ${d.total}, пройдено ${Math.floor(d.x)}%`;
+  };
+}
+$('go').onclick=async()=>{
+  const name=$('name').value.trim();if(!name)return;
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    const ac=new AudioContext();await ac.resume();
+    an=ac.createAnalyser();an.fftSize=1024;ac.createMediaStreamSource(stream).connect(an);buf=new Float32Array(1024);
+  }catch{alert('Разрешите доступ к микрофону. Откройте ссылку в Chrome или Safari.');return}
+  joined=name;$('join').hidden=true;$('game').hidden=false;connect();
+  navigator.wakeLock?.request('screen').catch(()=>{});
+  setInterval(()=>{
+    an.getFloatTimeDomainData(buf);
+    const rms=Math.sqrt(buf.reduce((s,v)=>s+v*v,0)/buf.length);
+    level=Math.max(0,Math.min(1,(rms-0.04)/0.3)); // 0.04 = порог шума в зале, 0.3 = чувствительность
+    $('m').value=level;
+    if(ws.readyState===1)ws.send(JSON.stringify({t:'v',v:level}));
+  },100);
+  (function frame(t){ctx.clearRect(0,0,340,220);drawCat(ctx,160,150,3,id,t||0,level);requestAnimationFrame(frame)})();
+};
+</script>
